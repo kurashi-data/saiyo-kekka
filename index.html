@@ -55,6 +55,7 @@
     width: 100%; font-size: 22px; padding: 14px; border: 2px solid #d5dae0; border-radius: 16px;
     margin-bottom: 14px; font-family: inherit;
   }
+  .tiny { color: #9aa5b1; font-size: 12px; margin: 16px 0 0; }
   .big { font-size: 56px; text-align: center; margin: 36px 0 0; color: #27475e; }
   .center { text-align: center; }
 </style>
@@ -193,6 +194,23 @@
     var parts = [p.facility, p.job, p.sent ? p.sent + ' 回答' : ''].filter(function (x) { return x; });
     return parts.map(function (x, i) { return x + (i < parts.length - 1 ? '・' : ''); });
   }
+  // 待ち時間の内訳を、小さく出す文にする（どこが遅いかを調べるための表示）。
+  // label は「読み込み」「送信」、ms はこの端末で待った時間、marks は受け口の「段階の名前:はじめからのミリ秒」の並び
+  function timingText(label, ms, marks) {
+    var sec = function (n) { return (n / 1000).toFixed(1); };
+    var s = label + ' ' + sec(ms) + '秒';
+    if (!Array.isArray(marks)) return s;
+    var prev = 0, total = 0, parts = [];
+    marks.slice(0, 10).forEach(function (m) {
+      var hit = /^([^:]{1,20}):(\d{1,7})$/.exec(String(m));
+      if (!hit) return;
+      var at = Number(hit[2]);
+      if (hit[1] !== 'おわり') parts.push(hit[1] + ' ' + sec(Math.max(0, at - prev)));
+      prev = at; total = at;
+    });
+    if (!total) return s;
+    return s + '（受け口の中 ' + sec(total) + '秒：' + parts.join('／') + '）';
+  }
   function forgetButton() {
     var b = el('button', 'back', 'この端末から合言葉を消す');
     b.type = 'button';
@@ -258,6 +276,7 @@
     data = null;
     sel = {};
     showKind();
+    var began = Date.now();
     call('getData', force === true ? [pass, true] : [pass]).then(function (res) {
       if (seq !== loadSeq) return;
       if (!res || !res.ok) { handleNg(res || {}); return; }
@@ -265,6 +284,7 @@
       KINDS.forEach(function (kind) { if (!Array.isArray(res[kind])) res[kind] = []; });
       res.all = res.all === true;
       res.label = (typeof res.label === 'string') ? res.label : '';
+      res.timing = timingText('読み込み', Date.now() - began, res.t);
       data = res;
       needReload = false;
       loadedAt = Date.now();
@@ -325,6 +345,7 @@
     app.appendChild(again);
     app.appendChild(el('div'));
     app.appendChild(forgetButton());
+    if (data.timing) app.appendChild(el('p', 'tiny', data.timing));
   }
 
   function showPerson() {
@@ -392,10 +413,11 @@
       var sent = { kind: sel.kind, person: sel.person, result: sel.result };
       Array.prototype.forEach.call(app.querySelectorAll('button'), function (b) { b.disabled = true; });
       send.textContent = '送信しています…';
+      var began = Date.now();
       call('submitResult', [pass, sent.kind, sent.person.id, sent.result]).then(function (res) {
         if (res && res.ok) {
           applySent(sent, res.joinOpen === true);
-          showDone(sent);
+          showDone(sent, timingText('送信', Date.now() - began, res.t));
           return;
         }
         if (res && res.reason === 'done') { showAlready(res.message); return; }
@@ -410,7 +432,7 @@
     app.appendChild(button('はじめにもどる', '', goKind, 'center'));
   }
 
-  function showDone(sent) {
+  function showDone(sent, timing) {
     clear();
     app.appendChild(el('p', 'big', '✓'));
     header('', '送信しました');
@@ -424,6 +446,7 @@
     app.appendChild(chunks('p', 'note center', 'まちがえたときは、|カルチャライズへ|ご連絡ください。'));
     // 一覧は手元で直してあるので、取り直さずにすぐ戻る
     app.appendChild(button('続けて入力する', '', goKind, 'primary'));
+    if (timing) app.appendChild(el('p', 'tiny center', timing));
   }
 
   function showAlready(message) {
