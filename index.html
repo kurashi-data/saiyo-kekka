@@ -159,7 +159,13 @@
   function button(label, sub, onTap, cls) {
     var b = el('button', 'btn' + (cls ? ' ' + cls : ''), label);
     b.type = 'button';
-    if (sub) b.appendChild(el('small', '', sub));
+    // sub は文字か、文字の並び。並びのときは、1つずつを切れ目にして折り返す
+    if (sub && typeof sub === 'string') b.appendChild(el('small', '', sub));
+    else if (sub && sub.length) {
+      var s = el('small');
+      sub.forEach(function (part) { s.appendChild(el('span', 'chunk', part)); });
+      b.appendChild(s);
+    }
     b.addEventListener('click', onTap);
     return b;
   }
@@ -182,10 +188,10 @@
     return e;
   }
   function personSub(p) {
-    var s = [p.facility, p.job].filter(function (x) { return x; }).join('・');
-    // 同じ名前の回答が2つあっても見分けられるよう、回答した日時も出す
-    if (p.sent) s += (s ? '　' : '') + p.sent + ' 回答';
-    return s;
+    // 応募施設・職種・回答日時を「・」でつなぐ。折り返すのは「・」のあとだけ
+    // （同じ名前の回答が2つあっても見分けられるよう、回答した日時も出す）
+    var parts = [p.facility, p.job, p.sent ? p.sent + ' 回答' : ''].filter(function (x) { return x; });
+    return parts.map(function (x, i) { return x + (i < parts.length - 1 ? '・' : ''); });
   }
   function forgetButton() {
     var b = el('button', 'back', 'この端末から合言葉を消す');
@@ -244,7 +250,7 @@
     return KINDS.filter(function (kind) { return kind !== 'join' || (data && data.all === true); });
   }
 
-  // 一覧を取りにいく。待つあいだも「どちらを入力しますか？」を先に出しておく
+  // 一覧を取りにいく。待つあいだも「どれを入力しますか？」を先に出しておく
   function refresh() {
     var seq = ++loadSeq;
     data = null;
@@ -292,7 +298,7 @@
 
   function showKind() {
     clear('kind');
-    header('', 'どちらを|入力しますか？');
+    header('', 'どれを|入力しますか？');
     // 一覧が届くまでは、面接結果のボタンだけを「読み込んでいます…」で出しておく
     (data ? kindsShown() : ['interview']).forEach(function (kind) {
       var sub = data ? KIND_COUNT[kind] + ' ' + data[kind].length + '人' : '読み込んでいます…';
@@ -328,13 +334,13 @@
       return;
     }
     list.forEach(function (p) {
-      var sub = personSub(p);
-      // 全体の合言葉では、だれが保留にしたかも出す
-      if (sel.kind === 'hold' && data.all && p.by) sub += (sub ? '　' : '') + '（' + p.by + 'が保留）';
-      app.appendChild(button(p.name || '（名前なし）', sub, function () {
+      var b = button(p.name || '（名前なし）', personSub(p), function () {
         sel.person = p;
         showResult();
-      }));
+      });
+      // 全体の合言葉では、だれが保留にしたかも、行を分けて出す
+      if (sel.kind === 'hold' && data.all && p.by) b.appendChild(el('small', '', '（' + p.by + 'の合言葉で保留）'));
+      app.appendChild(b);
     });
   }
 
@@ -371,7 +377,7 @@
       card.appendChild(row);
     });
     app.appendChild(card);
-    if (data && data.label) app.appendChild(chunks('p', 'note', '入力した人として、|「' + data.label + '」と|記録されます。'));
+    if (data && data.label) app.appendChild(chunks('p', 'note', '「' + data.label + '」の|合言葉で入力した、と|記録されます。'));
     var send = button('送信', '', function () {
       // 送信中はほかのボタンも止め、送った内容を控えておく（返事を待つあいだに選び直されないように）
       var sent = { kind: sel.kind, person: sel.person, result: sel.result };
