@@ -196,7 +196,10 @@
   }
   // 待ち時間の内訳を、小さく出す文にする（どこが遅いかを調べるための表示）。
   // label は「読み込み」「送信」、ms はこの端末で待った時間、marks は受け口の「段階の名前:はじめからのミリ秒」の並び
+  // ふだんは出さない。URLの最後に ?keisoku=1 を付けて開いたときだけ出す
+  var SHOW_TIMING = /[?&]keisoku=1(&|$)/.test(location.search);
   function timingText(label, ms, marks) {
+    if (!SHOW_TIMING) return '';
     var sec = function (n) { return (n / 1000).toFixed(1); };
     var s = label + ' ' + sec(ms) + '秒';
     if (!Array.isArray(marks)) return s;
