@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="採用結果">
+<meta name="theme-color" content="#27475e">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-512.png">
+<link rel="icon" href="icon-512.png">
+<title>採用結果の入力</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; padding: 0; }
+  html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic UI", sans-serif;
+    background: #f4f5f7; color: #1f2933; font-size: 18px; line-height: 1.5;
+  }
+  #app {
+    max-width: 520px; margin: 0 auto;
+    padding: calc(16px + env(safe-area-inset-top)) 16px calc(48px + env(safe-area-inset-bottom));
+  }
+  .back {
+    background: none; border: none; color: #27475e; font-size: 17px;
+    padding: 10px 4px; margin-bottom: 4px; font-family: inherit;
+  }
+  .step { color: #7b8794; font-size: 14px; margin: 4px 0 0; }
+  h1 { font-size: 23px; margin: 6px 0 18px; line-height: 1.4; }
+  /* 見出しや案内は、ふつうは意味の切れ目で折り返す（切れ目ごとのかたまり）。文字を大きく拡大した端末では、はみ出さないよう、かたまりの中でも折り返す */
+  .chunk { display: inline-block; }
+  .btn {
+    display: block; width: 100%; min-height: 68px; margin: 0 0 12px; padding: 12px 18px;
+    background: #fff; color: #1f2933; border: 2px solid #d5dae0; border-radius: 16px;
+    font-size: 20px; font-weight: 600; text-align: left; font-family: inherit;
+  }
+  .btn:active { background: #e6eef4; border-color: #27475e; }
+  .btn small { display: block; font-size: 14px; font-weight: 400; color: #616e7c; margin-top: 2px; }
+  .btn.center { text-align: center; }
+  .btn.primary { background: #27475e; color: #fff; border-color: #27475e; text-align: center; }
+  .btn.primary:active { background: #1b3345; }
+  .btn:disabled { opacity: .5; }
+  .card { background: #fff; border-radius: 16px; padding: 6px 18px; margin-bottom: 18px; }
+  .row { padding: 12px 0; border-bottom: 1px solid #e4e7eb; }
+  .row:last-child { border-bottom: none; }
+  .row .k { font-size: 14px; color: #7b8794; }
+  .row .v { font-size: 20px; font-weight: 600; }
+  .note { color: #616e7c; font-size: 16px; margin: 0 0 16px; }
+  .err { background: #fdecea; color: #a12a1f; border-radius: 12px; padding: 12px 14px; margin: 0 0 16px; font-size: 16px; }
+  input.field {
+    width: 100%; font-size: 22px; padding: 14px; border: 2px solid #d5dae0; border-radius: 16px;
+    margin-bottom: 14px; font-family: inherit;
+  }
+  .big { font-size: 56px; text-align: center; margin: 36px 0 0; color: #27475e; }
+  .center { text-align: center; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script src="config.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  // 入力の種類。hold は「保留にした人を、内定・不採用に確定する」
+  var KINDS = ['interview', 'hold', 'join'];
+  var KIND_LABEL = { interview: '面接結果', hold: '保留の確定', join: '入社結果' };
+  var KIND_COUNT = { interview: '未入力', hold: '保留中', join: '未入力' };
+  var KIND_ASK = {
+    interview: 'どの人の|面接結果を|入力しますか？',
+    hold: 'どの人の|保留を|確定しますか？',
+    join: 'どの人の|入社結果を|入力しますか？'
+  };
+  var KIND_EMPTY = {
+    interview: '面接結果が未入力の人はいません。',
+    hold: '保留中の人はいません。',
+    join: '入社結果が未入力の人はいません。（内定の人だけがここに出ます）'
+  };
+  var RESULTS = { interview: ['内定', '不採用', '保留'], hold: ['内定', '不採用'], join: ['入社', '入社辞退'] };
+  var PASS_KEY = 'saiyo_pass';
+
+  var app = document.getElementById('app');
+  var data = null;
+  var sel = {};
+  var pass = load(PASS_KEY);
+  var screen = '';      // いま出している画面（読み込みが終わったときに、出し直すかを決める）
+  var loadedAt = 0;     // 一覧を最後に受け取った時刻
+  var needReload = false; // 送信がうまくいかなかったあと、手元の一覧が古いおそれがあるあいだ true
+  var loadSeq = 0;      // 読み込みの通し番号（古い返事を使わないため）
+  var STALE_MS = 5 * 60 * 1000;
+
+  // ---- 端末への控え（使えない端末では、その場かぎりで動く） ----
+  function load(key) {
+    try { return window.localStorage.getItem(key) || ''; } catch (e) { return ''; }
+  }
+  function save(key, value) {
+    try {
+      if (value) window.localStorage.setItem(key, value);
+      else window.localStorage.removeItem(key);
+    } catch (e) { /* 控えられなくても動く */ }
+  }
+
+  // ---- スプレッドシート側（GASの受け口）を呼ぶ ----
+  // 受け口のURLは config.js に書いてある。本文を text/plain で送るのは、
+  // ブラウザの事前確認（プリフライト）にGASが答えられないため。
+  var API_URL = window.SAIYO_API_URL || '';
+  var TIMEOUT_MS = 30000;
+  function call(name, args) {
+    if (!API_URL) return Promise.reject(new Error('受け口のURLがまだ設定されていません。'));
+    // 返事が来ないまま待ち続けないよう、30秒で打ち切る（タイマーは1本）。
+    // 打ち切れる端末では通信も中断し、打ち切れない端末でも待つのはやめる。
+    var ctrl = (typeof AbortController === 'function') ? new AbortController() : null;
+    var timer = null;
+    var limit = new Promise(function (resolve, reject) {
+      timer = setTimeout(function () {
+        reject(new Error('時間がかかりすぎたので、待つのをやめました。'));
+        if (ctrl) ctrl.abort();
+      }, TIMEOUT_MS);
+    });
+    var request = fetch(API_URL, {
+      signal: ctrl ? ctrl.signal : undefined,
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action: name, args: args }),
+      redirect: 'follow',
+      cache: 'no-store',
+      credentials: 'omit',
+      referrerPolicy: 'no-referrer'
+    }).then(function (r) {
+      if (!r.ok) throw new Error('通信できませんでした（' + r.status + '）。');
+      return r.json();
+    });
+    // 先に決まったほうを採る。時間切れが先なら、あとから届いた返事は使わない
+    return Promise.race([request, limit]).then(function (res) {
+      clearTimeout(timer);
+      return res;
+    }, function (e) {
+      clearTimeout(timer);
+      throw e;
+    });
+  }
+
+  // ---- 画面の部品 ----
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.textContent = text;
+    return e;
+  }
+  function clear(name) {
+    screen = name || '';
+    while (app.firstChild) app.removeChild(app.firstChild);
+    window.scrollTo(0, 0);
+  }
+  function button(label, sub, onTap, cls) {
+    var b = el('button', 'btn' + (cls ? ' ' + cls : ''), label);
+    b.type = 'button';
+    if (sub) b.appendChild(el('small', '', sub));
+    b.addEventListener('click', onTap);
+    return b;
+  }
+  function header(step, title, onBack) {
+    if (onBack) {
+      var back = el('button', 'back', '‹ もどる');
+      back.type = 'button';
+      back.addEventListener('click', onBack);
+      app.appendChild(back);
+    }
+    if (step) app.appendChild(el('p', 'step', step));
+    app.appendChild(chunks('h1', '', title));
+  }
+  // 文の中の「|」を、改行してよい切れ目として扱う。画面が狭いときは、まず切れ目で折り返す（決まった文言にだけ使う。氏名などのデータには使わない）
+  function chunks(tag, cls, text) {
+    var e = el(tag, cls);
+    String(text).split('|').forEach(function (part) {
+      if (part) e.appendChild(el('span', 'chunk', part));
+    });
+    return e;
+  }
+  function personSub(p) {
+    var s = [p.facility, p.job].filter(function (x) { return x; }).join('・');
+    // 同じ名前の回答が2つあっても見分けられるよう、回答した日時も出す
+    if (p.sent) s += (s ? '　' : '') + p.sent + ' 回答';
+    return s;
+  }
+  function forgetButton() {
+    var b = el('button', 'back', 'この端末から合言葉を消す');
+    b.type = 'button';
+    b.addEventListener('click', function () {
+      pass = ''; save(PASS_KEY, ''); data = null; loadSeq += 1;
+      showPass('');
+    });
+    return b;
+  }
+
+  // ---- 画面 ----
+  function showMessage(title, message) {
+    clear();
+    header('', title);
+    app.appendChild(el('p', 'note', message));
+    app.appendChild(button('もう一度ためす', '', start, 'center'));
+    if (pass) app.appendChild(forgetButton());
+  }
+
+  function showPass(message) {
+    clear();
+    header('', '合言葉を|入れてください');
+    if (message) app.appendChild(el('p', 'err', message));
+    var input = el('input', 'field');
+    input.type = 'password';
+    input.autocomplete = 'off';
+    app.appendChild(input);
+    var go = function () {
+      var v = input.value.trim();
+      if (!v) return;
+      pass = v;
+      refresh();
+    };
+    input.addEventListener('keydown', function (e) { if (e.key === 'Enter') go(); });
+    app.appendChild(button('すすむ', '', go, 'primary'));
+  }
+
+  function handleNg(res) {
+    if (res.reason === 'pass') {
+      pass = ''; save(PASS_KEY, '');
+      showPass('合言葉がちがいます。');
+    } else if (res.reason === 'locked') {
+      showMessage('しばらく使えません', '合言葉のまちがいが続いたため、しばらく止めています。10分ほどおいて、もう一度ためしてください。');
+    } else if (res.reason === 'busy') {
+      showMessage('混み合っています', '少し待って、もう一度ためしてください。');
+    } else if (res.reason === 'nopass') {
+      showMessage('準備中です', '合言葉がまだ設定されていません。');
+    } else {
+      showMessage('うまくいきませんでした', res.message || 'もう一度ためしてください。');
+    }
+  }
+
+  // この合言葉で出す入力の種類。入社結果は、全体の合言葉のときだけ
+  function kindsShown() {
+    return KINDS.filter(function (kind) { return kind !== 'join' || (data && data.all === true); });
+  }
+
+  // 一覧を取りにいく。待つあいだも「どちらを入力しますか？」を先に出しておく
+  function refresh() {
+    var seq = ++loadSeq;
+    data = null;
+    sel = {};
+    showKind();
+    call('getData', [pass]).then(function (res) {
+      if (seq !== loadSeq) return;
+      if (!res || !res.ok) { handleNg(res || {}); return; }
+      save(PASS_KEY, pass);
+      KINDS.forEach(function (kind) { if (!Array.isArray(res[kind])) res[kind] = []; });
+      res.all = res.all === true;
+      res.label = (typeof res.label === 'string') ? res.label : '';
+      data = res;
+      needReload = false;
+      loadedAt = Date.now();
+      if (screen === 'kind') showKind();
+    }).catch(function (e) {
+      if (seq !== loadSeq) return;
+      showMessage('うまくいきませんでした', (e && e.message && /[ぁ-ん]/.test(e.message)) ? e.message : '通信できませんでした。電波のよい所で、もう一度ためしてください。');
+    });
+  }
+
+  // 送信できた分を、手元の一覧にも反映する（一覧を取り直す待ち時間をなくすため）
+  // joinOpen は、その人が入社結果の入力対象になったか（受け口の判定）
+  function applySent(sent, joinOpen) {
+    if (!data) return;
+    var same = function (p) { return p.id === sent.person.id; };
+    data[sent.kind] = data[sent.kind].filter(function (p) { return !same(p); });
+    if (sent.kind === 'interview' && sent.result === '保留' && !data.hold.some(same)) {
+      var held = {};
+      Object.keys(sent.person).forEach(function (k) { held[k] = sent.person[k]; });
+      held.by = data.label;
+      held.at = '';
+      data.hold.push(held);
+    }
+    if (joinOpen && data.all && !data.join.some(same)) data.join.push(sent.person);
+  }
+
+  // 最初の画面へ戻る。送信がうまくいかなかったあとは、手元の一覧が古いおそれがあるので取り直す
+  // （どの戻り方でも、ここを通す）
+  function goKind() {
+    sel = {};
+    if (needReload || !data) refresh(); else showKind();
+  }
+
+  function showKind() {
+    clear('kind');
+    header('', 'どちらを|入力しますか？');
+    // 一覧が届くまでは、面接結果のボタンだけを「読み込んでいます…」で出しておく
+    (data ? kindsShown() : ['interview']).forEach(function (kind) {
+      var sub = data ? KIND_COUNT[kind] + ' ' + data[kind].length + '人' : '読み込んでいます…';
+      var b = button(KIND_LABEL[kind], sub, function () {
+        if (!data) return;
+        sel = { kind: kind };
+        showPerson();
+      });
+      if (!data) b.disabled = true;
+      app.appendChild(b);
+    });
+    if (!data) return;
+    if (data.notice) app.appendChild(el('p', 'err', String(data.notice)));
+    if (data.duplicated) {
+      app.appendChild(el('p', 'err', '同じIDの行が重なっているため、一覧に出していない行が ' +
+        data.duplicated + ' 行あります。スプレッドシートを確かめてください。'));
+    }
+    if (data.label) app.appendChild(el('p', 'note', '「' + data.label + '」の合言葉で入っています。'));
+    var again = el('button', 'back', '一覧を読み直す');
+    again.type = 'button';
+    again.addEventListener('click', refresh);
+    app.appendChild(again);
+    app.appendChild(el('div'));
+    app.appendChild(forgetButton());
+  }
+
+  function showPerson() {
+    clear();
+    header('1 / 2', KIND_ASK[sel.kind], goKind);
+    var list = data[sel.kind];
+    if (!list.length) {
+      app.appendChild(el('p', 'note', KIND_EMPTY[sel.kind]));
+      return;
+    }
+    list.forEach(function (p) {
+      var sub = personSub(p);
+      // 全体の合言葉では、だれが保留にしたかも出す
+      if (sel.kind === 'hold' && data.all && p.by) sub += (sub ? '　' : '') + '（' + p.by + 'が保留）';
+      app.appendChild(button(p.name || '（名前なし）', sub, function () {
+        sel.person = p;
+        showResult();
+      }));
+    });
+  }
+
+  function showResult() {
+    clear();
+    header('2 / 2', 'どうでしたか？', showPerson);
+    app.appendChild(el('p', 'note', sel.person.name + ' さん'));
+    RESULTS[sel.kind].forEach(function (r) {
+      app.appendChild(button(r, (sel.kind === 'interview' && r === '保留') ? 'あとで、内定・不採用を決める' : '', function () {
+        sel.result = r;
+        showConfirm();
+      }, 'center'));
+    });
+  }
+
+  // stale が true（送信がうまくいかなかった）なら、一覧を取り直すまで needReload を立てたままにする
+  function showConfirm(message, stale) {
+    if (stale) needReload = true;
+    clear();
+    header('', 'この内容で|送信しますか？', showResult);
+    if (message) app.appendChild(el('p', 'err', message));
+    var card = el('div', 'card');
+    [
+      ['入力するもの', KIND_LABEL[sel.kind]],
+      ['対象の人', sel.person.name + ' さん'],
+      ['応募施設', sel.person.facility || '（なし）'],
+      ['職種', sel.person.job || '（なし）'],
+      ['回答日時', sel.person.sent || '（なし）'],
+      ['結果', sel.result]
+    ].forEach(function (kv) {
+      var row = el('div', 'row');
+      row.appendChild(el('div', 'k', kv[0]));
+      row.appendChild(el('div', 'v', kv[1]));
+      card.appendChild(row);
+    });
+    app.appendChild(card);
+    if (data && data.label) app.appendChild(chunks('p', 'note', '入力した人として、|「' + data.label + '」と|記録されます。'));
+    var send = button('送信', '', function () {
+      // 送信中はほかのボタンも止め、送った内容を控えておく（返事を待つあいだに選び直されないように）
+      var sent = { kind: sel.kind, person: sel.person, result: sel.result };
+      Array.prototype.forEach.call(app.querySelectorAll('button'), function (b) { b.disabled = true; });
+      send.textContent = '送信しています…';
+      call('submitResult', [pass, sent.kind, sent.person.id, sent.result]).then(function (res) {
+        if (res && res.ok) {
+          applySent(sent, res.joinOpen === true);
+          showDone(sent);
+          return;
+        }
+        if (res && res.reason === 'done') { showAlready(res.message); return; }
+        if (res && (res.reason === 'pass' || res.reason === 'locked' || res.reason === 'nopass')) { handleNg(res); return; }
+        if (res && res.reason === 'busy') { showConfirm('混み合っています。少し待って、もう一度送信してください。'); return; }
+        showConfirm((res && res.message) || '送信できませんでした。もう一度ためしてください。', true);
+      }).catch(function (e) {
+        showConfirm('送信できたか確かめられませんでした。「はじめにもどる」で一覧を見て、この人が残っていればもう一度入力してください。', true);
+      });
+    }, 'primary');
+    app.appendChild(send);
+    app.appendChild(button('はじめにもどる', '', goKind, 'center'));
+  }
+
+  function showDone(sent) {
+    clear();
+    app.appendChild(el('p', 'big', '✓'));
+    header('', '送信しました');
+    var h = app.querySelector('h1');
+    h.className = 'center';
+    app.appendChild(el('p', 'note center',
+      sent.person.name + ' さん：' + KIND_LABEL[sent.kind] + '「' + sent.result + '」'));
+    if (sent.result === '保留') {
+      app.appendChild(chunks('p', 'note center', '結果が決まったら、|「保留の確定」から|入力してください。'));
+    }
+    app.appendChild(chunks('p', 'note center', 'まちがえたときは、|カルチャライズへ|ご連絡ください。'));
+    // 一覧は手元で直してあるので、取り直さずにすぐ戻る
+    app.appendChild(button('続けて入力する', '', goKind, 'primary'));
+  }
+
+  function showAlready(message) {
+    clear();
+    header('', 'すでに|入力されています');
+    app.appendChild(el('p', 'note', message || 'ほかの人が先に入力したようです。'));
+    app.appendChild(button('はじめにもどる', '', refresh, 'primary'));
+  }
+
+  function start() {
+    if (pass) refresh(); else showPass('');
+  }
+
+  // しばらく閉じていて戻ってきたとき、最初の画面にいれば一覧を取り直す
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible' && screen === 'kind' && data && Date.now() - loadedAt > STALE_MS) refresh();
+  });
+
+  start();
+})();
+</script>
+</body>
+</html>
