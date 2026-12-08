@@ -78,7 +78,7 @@
   var KIND_EMPTY = {
     interview: '面接結果が未入力の人はいません。',
     hold: '保留中の人はいません。',
-    join: '入社結果が未入力の人はいません。（内定の人だけがここに出ます）'
+    join: '入社結果が未入力の人はいません。\n（内定の人だけがここに出ます）'
   };
   var RESULTS = { interview: ['内定', '不採用', '保留'], hold: ['内定', '不採用'], join: ['入社', '入社辞退'] };
   var PASS_KEY = 'saiyo_pass';
@@ -335,7 +335,9 @@
     var hint = (sel.kind === 'interview')
       ? chunks('p', 'note', '答えたばかりの人が|見当たらないときは、|はじめの画面の|「一覧を読み直す」を|押してください。') : null;
     if (!list.length) {
-      app.appendChild(el('p', 'note', KIND_EMPTY[sel.kind]));
+      var empty = el('p', 'note', KIND_EMPTY[sel.kind]);
+      empty.style.whiteSpace = 'pre-line'; // 文言の中の改行で、行を分ける
+      app.appendChild(empty);
       if (hint) app.appendChild(hint);
       return;
     }
