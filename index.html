@@ -251,12 +251,14 @@
   }
 
   // 一覧を取りにいく。待つあいだも「どれを入力しますか？」を先に出しておく
-  function refresh() {
+  // force が true のときだけ、受け口に「いますぐ Tally の新しい回答を取り込んで」と頼む（「一覧を読み直す」）。
+  // ふつうは受け口の自動実行（1分おき）が取り込むので、頼まないほうが速く返る
+  function refresh(force) {
     var seq = ++loadSeq;
     data = null;
     sel = {};
     showKind();
-    call('getData', [pass]).then(function (res) {
+    call('getData', force === true ? [pass, true] : [pass]).then(function (res) {
       if (seq !== loadSeq) return;
       if (!res || !res.ok) { handleNg(res || {}); return; }
       save(PASS_KEY, pass);
@@ -319,7 +321,7 @@
     if (data.label) app.appendChild(el('p', 'note', '「' + data.label + '」の合言葉で入っています。'));
     var again = el('button', 'back', '一覧を読み直す');
     again.type = 'button';
-    again.addEventListener('click', refresh);
+    again.addEventListener('click', function () { refresh(true); });
     app.appendChild(again);
     app.appendChild(el('div'));
     app.appendChild(forgetButton());
@@ -329,8 +331,12 @@
     clear();
     header('1 / 2', KIND_ASK[sel.kind], goKind);
     var list = data[sel.kind];
+    // 答えたばかりの回答は、一覧に出るまで1分ほどかかることがある。待たずに出す方法を案内する
+    var hint = (sel.kind === 'interview')
+      ? chunks('p', 'note', '答えたばかりの人が|見当たらないときは、|はじめの画面の|「一覧を読み直す」を|押してください。') : null;
     if (!list.length) {
       app.appendChild(el('p', 'note', KIND_EMPTY[sel.kind]));
+      if (hint) app.appendChild(hint);
       return;
     }
     list.forEach(function (p) {
@@ -342,6 +348,7 @@
       if (sel.kind === 'hold' && data.all && p.by) b.appendChild(el('small', '', '（' + p.by + 'の合言葉で保留）'));
       app.appendChild(b);
     });
+    if (hint) app.appendChild(hint);
   }
 
   function showResult() {
